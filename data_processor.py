@@ -145,6 +145,30 @@ class StockDataProcessor:
             X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size, shuffle=False)
             return X_train, X_test, y_train, y_test, None, None
     
+    def merge_sector_features(self, df, sector_df, sector_name):
+        df = df.copy()
+        sector_df = sector_df.copy()
+        
+        merged = pd.merge(df, sector_df[['date', f'{sector_name}_avg_pctChg', f'{sector_name}_avg_close']], 
+                         on='date', how='left')
+        
+        for i in range(1, 6):
+            merged[f'{sector_name}_lag_{i}_pctChg'] = merged[f'{sector_name}_avg_pctChg'].shift(i)
+        
+        merged[f'{sector_name}_ma5_pctChg'] = merged[f'{sector_name}_avg_pctChg'].rolling(window=5).mean()
+        merged[f'{sector_name}_ma10_pctChg'] = merged[f'{sector_name}_avg_pctChg'].rolling(window=10).mean()
+        
+        merged['sector_correlation'] = merged['pctChg'].rolling(window=20).corr(merged[f'{sector_name}_avg_pctChg'])
+        
+        return merged
+    
+    def calculate_net_value(self, df, initial_investment=10000):
+        df = df.copy()
+        df['daily_return'] = df['pctChg'] / 100
+        df['net_value'] = initial_investment * (1 + df['daily_return']).cumprod()
+        df['net_value'] = df['net_value'].fillna(initial_investment)
+        return df
+    
     def get_feature_columns(self, df):
         exclude_cols = ['date', 'code', 'Target_Price', 'Target_Direction', 'adjustflag', 'peTTM', 'pbMRQ', 'psTTM', 'pcfNcfTTM', 'turn']
         feature_cols = [col for col in df.columns if col not in exclude_cols]

@@ -23,6 +23,13 @@ except ImportError:
     AKSHARE_AVAILABLE = False
     ak = None
 
+try:
+    import yfinance as yf
+    YFINANCE_AVAILABLE = True
+except ImportError:
+    YFINANCE_AVAILABLE = False
+    yf = None
+
 
 class StockDataFetcher:
     def __init__(self, data_dir='data'):
@@ -114,14 +121,104 @@ class StockDataFetcher:
         df['code'] = stock_code
         return df
     
-    def get_stock_data(self, stock_code, start_date=None, end_date=None, source='baostock'):
+    def fetch_yfinance(self, stock_code, start_date=None, end_date=None):
+        if not YFINANCE_AVAILABLE:
+            raise Exception("yfinance 未安装，请执行: pip install yfinance")
+        
+        if end_date is None:
+            end_date = datetime.now().strftime('%Y-%m-%d')
+        if start_date is None:
+            start_date = (datetime.now() - timedelta(days=365*3)).strftime('%Y-%m-%d')
+        
+        ticker = yf.Ticker(stock_code)
+        df = ticker.history(start=start_date, end=end_date)
+        
+        df = df.reset_index()
+        df = df.rename(columns={
+            'Date': 'date',
+            'Open': 'open',
+            'High': 'high',
+            'Low': 'low',
+            'Close': 'close',
+            'Volume': 'volume'
+        })
+        
+        df['date'] = pd.to_datetime(df['date']).dt.tz_localize(None)
+        df['code'] = stock_code
+        df['pctChg'] = df['close'].pct_change() * 100
+        
+        return df
+    
+    def get_sector_etf_map(self):
+        sector_map = {
+            'Technology': ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'NVDA', 'TSLA'],
+            'Healthcare': ['JNJ', 'UNH', 'PFE', 'ABBV', 'MRK', 'TMO', 'ABT'],
+            'Finance': ['JPM', 'BAC', 'WFC', 'C', 'GS', 'MS', 'AXP'],
+            'Energy': ['XOM', 'CVX', 'COP', 'BP', 'TOT', 'SLB', 'OXY'],
+            'Consumer': ['PG', 'KO', 'PEP', 'WMT', 'COST', 'MCD', 'NKE'],
+            'Industrial': ['BA', 'CAT', 'GE', 'HON', 'LMT', 'MMM', 'UNP'],
+            'Communication': ['VZ', 'T', 'CMCSA', 'DIS', 'NFLX', 'SBUX'],
+            'Materials': ['LIN', 'APD', 'ECL', 'DD', 'NEM', 'FCX'],
+            'Utilities': ['NEE', 'DUK', 'SO', 'EXC', 'AEP', 'SRE'],
+            'RealEstate': ['AMT', 'PLD', 'CCI', 'EQIX', 'PSA', 'O']
+        }
+        return sector_map
+    
+    def get_stock_sector(self, stock_code):
+        sector_map = self.get_sector_etf_map()
+        for sector, stocks in sector_map.items():
+            if stock_code.upper() in stocks:
+                return sector
+        return 'Technology'
+    
+    def get_sector_data(self, sector, start_date=None, end_date=None):
+        sector_map = self.get_sector_etf_map()
+        if sector not in sector_map:
+            return None
+        
+        sector_stocks = sector_map[sector][:5]
+        all_data = []
+        
+        for stock in sector_stocks:
+            try:
+                df = self.fetch_yfinance(stock, start_date, end_date)
+                df = df[['date', 'close', 'pctChg']].copy()
+                df = df.rename(columns={'close': f'{stock}_close', 'pctChg': f'{stock}_pctChg'})
+                all_data.append(df)
+            except:
+                continue
+        
+        if not all_data:
+            return None
+        
+        result = all_data[0]
+        for df in all_data[1:]:
+            result = pd.merge(result, df, on='date', how='inner')
+        
+        close_cols = [col for col in result.columns if '_close' in col]
+        pct_cols = [col for col in result.columns if '_pctChg' in col]
+        
+        result[f'{sector}_avg_pctChg'] = result[pct_cols].mean(axis=1)
+        result[f'{sector}_avg_close'] = result[close_cols].mean(axis=1)
+        
+        return result
+    
+    def get_stock_data(self, stock_code, start_date=None, end_date=None, source='auto'):
         try:
+            if source == 'auto':
+                if '.' in stock_code and (stock_code.startswith('sh.') or stock_code.startswith('sz.')):
+                    source = 'baostock'
+                else:
+                    source = 'yfinance'
+            
             if source == 'baostock':
                 df = self.fetch_baostock(stock_code, start_date, end_date)
             elif source == 'tushare':
                 df = self.fetch_tushare(stock_code, start_date, end_date)
             elif source == 'akshare':
                 df = self.fetch_akshare(stock_code, start_date, end_date)
+            elif source == 'yfinance':
+                df = self.fetch_yfinance(stock_code, start_date, end_date)
             else:
                 raise ValueError(f"Unsupported data source: {source}")
             
