@@ -130,8 +130,26 @@ class StockDataFetcher:
         if start_date is None:
             start_date = (datetime.now() - timedelta(days=365*3)).strftime('%Y-%m-%d')
         
-        ticker = yf.Ticker(stock_code)
-        df = ticker.history(start=start_date, end=end_date)
+        import time
+        max_retries = 3
+        df = None
+        
+        for attempt in range(max_retries):
+            try:
+                ticker = yf.Ticker(stock_code)
+                df = ticker.history(start=start_date, end=end_date, timeout=30)
+                
+                if df is not None and len(df) > 0:
+                    break
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    time.sleep(2)
+                    continue
+                else:
+                    raise Exception(f"获取数据失败: {str(e)}")
+        
+        if df is None or len(df) == 0:
+            raise Exception(f"未获取到股票 {stock_code} 的数据，请检查股票代码是否正确")
         
         df = df.reset_index()
         df = df.rename(columns={
@@ -148,6 +166,57 @@ class StockDataFetcher:
         df['pctChg'] = df['close'].pct_change() * 100
         
         return df
+    
+    def get_stock_name(self, stock_code):
+        if '.' in stock_code:
+            stock_map = {
+                'sh.600000': '浦发银行',
+                'sh.600519': '贵州茅台',
+                'sz.000001': '平安银行',
+                'sz.000002': '万科A',
+                'sh.601318': '中国平安',
+                'sh.600036': '招商银行',
+                'sz.002594': '比亚迪',
+                'sh.601899': '紫金矿业',
+            }
+            return stock_map.get(stock_code, stock_code)
+        else:
+            us_stock_map = {
+                'AAPL': '苹果公司',
+                'MSFT': '微软公司',
+                'GOOGL': '谷歌',
+                'GOOG': '谷歌',
+                'AMZN': '亚马逊',
+                'META': 'Meta平台',
+                'NVDA': '英伟达',
+                'TSLA': '特斯拉',
+                'JPM': '摩根大通',
+                'V': 'Visa',
+                'JNJ': '强生',
+                'WMT': '沃尔玛',
+                'PG': '宝洁',
+                'MA': '万事达卡',
+                'UNH': '联合健康',
+                'HD': '家得宝',
+                'DIS': '迪士尼',
+                'BAC': '美国银行',
+                'NFLX': '奈飞',
+                'ADBE': 'Adobe',
+            }
+            name = us_stock_map.get(stock_code.upper(), None)
+            if name:
+                return name
+        
+        try:
+            if YFINANCE_AVAILABLE and '.' not in stock_code:
+                ticker = yf.Ticker(stock_code)
+                info = ticker.info
+                if 'longName' in info:
+                    return info['longName']
+        except:
+            pass
+        
+        return stock_code
     
     def get_sector_etf_map(self):
         sector_map = {
